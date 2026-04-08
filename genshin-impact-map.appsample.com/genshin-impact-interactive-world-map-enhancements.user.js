@@ -3,7 +3,7 @@
 // @description  Makes everything markable, removes right sidebar & more
 // @namespace    https://github.com/rainniel/tampermonkey-scripts
 // @supportURL   https://github.com/rainniel/tampermonkey-scripts/issues
-// @version      1.0
+// @version      1.0.1
 // @author       Rainniel
 // @license      MIT
 // @match        https://genshin-impact-map.appsample.com/
@@ -56,7 +56,7 @@
     // Key elements
     const MapSidebarMenuClass = '.MapSidebarMenu';
     const HideFoundMarkersClass = '.css-108jljv';
-    const PlacesFoundClass = '.css-1s9cync';
+    const ItemsFoundClass = '.css-1bzbnva';
     const CommentImageClass = '.css-8ndowl';
     const RightBarClass = '.MapLayout_Rightbar';
 
@@ -106,8 +106,8 @@
     }
 
     // Waits for user data to load
-    onElementReady(PlacesFoundClass, function () {
-        const placesFoundElement = $(PlacesFoundClass);
+    onElementReady(ItemsFoundClass, function () {
+        const placesFoundElement = $(ItemsFoundClass);
         let lastText = placesFoundElement.text();
 
         const placesFoundInterval = setInterval(function () {
