@@ -3,7 +3,7 @@
 // @description  Creates a table view of account(s) with selectable and copyable text
 // @namespace    https://github.com/rainniel/tampermonkey-scripts
 // @supportURL   https://github.com/rainniel/tampermonkey-scripts/issues
-// @version      1.1
+// @version      1.2
 // @author       Rainniel
 // @license      MIT
 // @match        https://mymeralco.com.ph/*
@@ -34,8 +34,8 @@
                         const text = decoder.decode(this.response);
                         const json = JSON.parse(text);
 
-                        if (json.result && Array.isArray(json.result)) {
-                            items = json.result.map(item => ({
+                        if (json.pagination && Array.isArray(json.pagination.result)) {
+                            items = json.pagination.result.map(item => ({
                                 alias: item.alias,
                                 can: item.cxe_can,
                                 amount: item.amount,
