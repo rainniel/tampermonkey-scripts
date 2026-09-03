@@ -3,165 +3,214 @@
 // @description  Makes everything markable, removes right sidebar & more
 // @namespace    https://github.com/rainniel/tampermonkey-scripts
 // @supportURL   https://github.com/rainniel/tampermonkey-scripts/issues
-// @version      1.0.1
+// @version      1.1.0
 // @author       Rainniel
 // @license      MIT
-// @match        https://genshin-impact-map.appsample.com/
+// @match        https://genshin-impact-map.appsample.com/*
 // @icon         https://www.google.com/s2/favicons?sz=64&domain=genshin-impact-map.appsample.com
-// @require      https://unpkg.com/jquery@3.7.1/dist/jquery.min.js
+// @run-at       document-start
+// @grant        unsafeWindow
 // ==/UserScript==
-/* globals jQuery, $, waitForKeyElements */
 
 (function () {
     'use strict';
 
-    // Intercept & modify the marking data request and makes
-    // everything markable except for Teleporters and Waverider waypoints
-    (function (open) {
-        XMLHttpRequest.prototype.open = function (method, url) {
-            this.addEventListener('readystatechange', function () {
-                if (this.readyState === 4 && this.status === 200) {
+    class Logger {
+        static enabled = false;
+        static tag = '3TG85D';
 
-                    let jsonResponse = null;
-                    try {
-                        jsonResponse = JSON.parse(this.responseText);
-                    } catch (e) { }
+        static #log(type, args) {
+            if (!Logger.enabled) return;
+            console[type](`[${Logger.tag}]`, ...args);
+        }
 
-                    if (jsonResponse) {
-                        const hasCode = 'code' in jsonResponse;
-                        const hasData = 'data' in jsonResponse;
-                        const hasHeaders = 'headers' in jsonResponse;
-                        const hasTime = 'time' in jsonResponse;
+        static LogInfo(...args) { Logger.#log('info', args) }
+        static LogWarn(...args) { Logger.#log('warn', args) }
+        static LogError(...args) { Logger.#log('error', args) }
+        static LogDebug(...args) { Logger.#log('debug', args) }
+    }
 
-                        if (hasCode && hasData && hasHeaders && hasTime) {
-                            if (Array.isArray(jsonResponse.data)) {
-                                const excludeList = ['o2', 'o3', 'o154', 'o190'];
-                                jsonResponse.data.forEach(item => {
-                                    if (Array.isArray(item) && item.length > 3) {
-                                        if (!excludeList.includes(item[1]) && item[3] < 5) {
-                                            item[3] = 5;
-                                        }
-                                    }
-                                });
-                            }
-                            Object.defineProperty(this, 'responseText', { value: jsonResponse });
+    const MARKERS_URL_PATTERN = /markers_all\.[^/]+\.json(\?.*)?$/i;
+
+    const win = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
+    const OriginalXHR = win.XMLHttpRequest;
+    const originalOpen = OriginalXHR.prototype.open;
+    const originalSend = OriginalXHR.prototype.send;
+
+    OriginalXHR.prototype.open = function (method, url, ...rest) {
+        this.__isMarkersUrl = MARKERS_URL_PATTERN.test(url);
+        return originalOpen.call(this, method, url, ...rest);
+    };
+
+    OriginalXHR.prototype.open = function (method, url, ...rest) {
+        this.__isMarkersUrl = MARKERS_URL_PATTERN.test(url);
+        return originalOpen.call(this, method, url, ...rest);
+    };
+
+    OriginalXHR.prototype.send = function (...args) {
+        if (this.__isMarkersUrl) {
+            this.addEventListener('readystatechange', function onReadyStateChange() {
+                if (this.readyState !== 4) return;
+                if (this.status < 200 || this.status >= 300) return;
+
+                Logger.LogInfo('Processing marking data');
+
+                let json;
+                try {
+                    json = JSON.parse(this.responseText);
+                } catch (e) {
+                    Logger.LogError('Marking data JSON parsing failed,', e);
+                    return;
+                }
+
+                const isValidData = (
+                    json && typeof json === 'object'
+                    && 'time' in json && 'code' in json
+                    && Array.isArray(json.headers) && Array.isArray(json.data)
+                );
+
+                if (!isValidData) {
+                    Logger.LogError('Marking data has an invalid JSON format');
+                    return;
+                }
+
+                const excludeList = ['o2', 'o3', 'o154', 'o190'];
+                for (const item of json.data) {
+                    if (Array.isArray(item) && item.length > 3) {
+                        if (!excludeList.includes(item[1]) && item[3] < 5) {
+                            item[3] = 5;
                         }
                     }
                 }
-            }, false);
-            open.apply(this, arguments);
-        };
-    })(XMLHttpRequest.prototype.open);
 
-    // Key elements
-    const MapSidebarMenuClass = '.MapSidebarMenu';
-    const HideFoundMarkersClass = '.css-108jljv';
-    const ItemsFoundClass = '.css-1bzbnva';
-    const CommentImageClass = '.css-8ndowl';
-    const RightBarClass = '.MapLayout_Rightbar';
-
-    // Removes the map focus blue border
-    $('head').append('<style>.gm-style iframe + div { border:none!important; }</style>');
-
-    // Waits for element to appear then executes a function, has 20 seconds timeout
-    function onElementReady(selector, action) {
-        function checkElement() {
-            return !!document.querySelector(selector);
-        }
-
-        if (checkElement()) {
-            action(document.querySelector(selector));
-        } else {
-            const checkInterval = setInterval(function () {
-                if (checkElement()) {
-                    action(document.querySelector(selector));
-                    clearInterval(checkInterval);
-                }
-            }, 100);
-
-            setTimeout(function () {
-                clearInterval(checkInterval);
-            }, 20000);
-        }
-    }
-
-    // Simulate mouse left click
-    function clickElement(element) {
-        if (element) {
-            const clickEvent = new MouseEvent('click', {
-                bubbles: true,
-                cancelable: true,
+                const patchedData = JSON.stringify(json);
+                Object.defineProperty(this, 'responseText', { configurable: true, get: () => patchedData });
+                Object.defineProperty(this, 'response', { configurable: true, get: () => patchedData });
+                Logger.LogInfo('Marking data updated');
             });
-            element.dispatchEvent(clickEvent);
         }
+
+        return originalSend.apply(this, args);
+    };
+
+    const MAP_SIDEBAR_MENU = '.MapSidebarMenu';
+    const HIDE_FOUND_MARKERS = '.css-108jljv';
+    const RIGHT_BAR = '.MapLayout_Rightbar';
+    const ITEMS_FOUND = '.css-1bzbnva';
+    const COMMENT_IMAGE = '.css-8ndowl';
+
+    function onElementReady(selector, action) {
+        const existing = document.querySelector(selector);
+        if (existing) {
+            action(existing);
+            return;
+        }
+
+        const observer = new MutationObserver(() => {
+            const element = document.querySelector(selector);
+            if (element) {
+                action(element);
+                observer.disconnect();
+            }
+        });
+
+        observer.observe(document.documentElement, { childList: true, subtree: true });
+        setTimeout(() => observer.disconnect(), 30000);
     }
 
-    // Toggles 'Hide Found Markers' on/off in left sidebar Markers
+    function clickElement(element) {
+        if (!element) return;
+        const clickEvent = new MouseEvent('click', { bubbles: true, cancelable: true });
+        element.dispatchEvent(clickEvent);
+    }
+
     function toggleHideFoundMarkers() {
-        const elements = document.querySelector(HideFoundMarkersClass);
-        if (elements) {
-            const checkbox = elements.querySelectorAll('.PrivateSwitchBase-input').item(0);
-            clickElement(checkbox);
-        }
+        const container = document.querySelector(HIDE_FOUND_MARKERS);
+        if (!container) return;
+
+        const checkbox = container.querySelector('.PrivateSwitchBase-input');
+        clickElement(checkbox);
     }
 
-    // Waits for user data to load
-    onElementReady(ItemsFoundClass, function () {
-        const placesFoundElement = $(ItemsFoundClass);
-        let lastText = placesFoundElement.text();
+    const style = document.createElement('style');
+    style.textContent = '.gm-style iframe + div { border:none!important; }';
+    document.documentElement.appendChild(style);
 
-        const placesFoundInterval = setInterval(function () {
-            if (lastText != placesFoundElement.text()) {
-                clearInterval(placesFoundInterval);
+    onElementReady(RIGHT_BAR, function (element) {
+        element.remove();
+        Logger.LogInfo('RIGHT_BAR removed');
+    });
+
+    onElementReady(ITEMS_FOUND, function (element) {
+        let lastText = element.textContent;
+
+        const observer = new MutationObserver(function () {
+            const currentText = element.textContent;
+            if (currentText !== lastText) {
+                lastText = currentText;
+                observer.disconnect();
 
                 toggleHideFoundMarkers();
 
-                // Adds 'Hide Found Markers' toggle button to sidebar menu
-                const dividerElements = $(`${MapSidebarMenuClass} ul hr`);
-                if (dividerElements.length > 0) {
+                const firstDiv = document.querySelector(`${MAP_SIDEBAR_MENU} ul hr`);
+                if (!firstDiv) return;
 
-                    // SVG credits to Google Fonts
-                    dividerElements.first().after(`
-                            <li class="li-toggle-hide-found-markers" style="padding:4px; display: none" tabindex="-1">
-                                <button class="toggle-hide-found-markers btn btn-success" style="width:100%" title="Toggle Hide Found Markers">
-                                    <svg viewBox="0 -960 960 960" fill="#fff">
-                                        <path d="M482-160q-134 0-228-93t-94-227v-7l-64 64-56-56 160-160 160 160-56 56-64-64v7q0 100 70.5 170T482-240q26 0 51-6t49-18l60 60q-38 22-78 33t-82 11Zm278-161L600-481l56-56 64 64v-7q0-100-70.5-170T478-720q-26 0-51 6t-49 18l-60-60q38-22 78-33t82-11q134 0 228 93t94 227v7l64-64 56 56-160 160Z"/>
-                                    </svg>
-                                </button>
-                            </li>
-                        `);
+                firstDiv.insertAdjacentHTML('afterend', `
+                    <li class="li-toggle-hide-found-markers" style="padding:4px; display:none" tabindex="-1">
+                        <button class="toggle-hide-found-markers btn btn-success" style="width:100%" title="Toggle Hide Found Markers">
+                            <svg viewBox="0 -960 960 960" fill="#fff">
+                                <path d="M482-160q-134 0-228-93t-94-227v-7l-64 64-56-56 160-160 160 160-56 56-64-64v7q0 100 70.5 170T482-240q26 0 51-6t49-18l60 60q-38 22-78 33t-82 11Zm278-161L600-481l56-56 64 64v-7q0-100-70.5-170T478-720q-26 0-51 6t-49 18l-60-60q38-22 78-33t82-11q134 0 228 93t94 227v7l64-64 56 56-160 160Z"/>
+                            </svg>
+                        </button>
+                    </li>
+                `);
 
-                    $(document).on('click', '.toggle-hide-found-markers', toggleHideFoundMarkers);
-                    $('.li-toggle-hide-found-markers').slideDown();
-                }
+                document.addEventListener('click', function (e) {
+                    if (e.target.closest('.toggle-hide-found-markers')) {
+                        toggleHideFoundMarkers();
+                    }
+                });
+
+                const li = document.querySelector('.li-toggle-hide-found-markers');
+                if (li) li.style.display = '';
             }
-        }, 100);
+        });
 
-        setTimeout(function () {
-            clearInterval(placesFoundInterval);
-        }, 20000);
+        observer.observe(element, { childList: true, characterData: true, subtree: true });
     });
 
-    // Removes the right sidebar
-    onElementReady(RightBarClass, function () {
-        $(RightBarClass).remove();
-    });
-
-    // Moves the comment image pop-up to the left side
     document.addEventListener('click', function (event) {
         const img = event.target.closest('img');
-        if (img) {
-            const imgWidth = $(`${CommentImageClass} img`).width();
-            const iframeWidth = $(`${CommentImageClass} iframe`).width();
-            let width = 0;
+        if (!img) return;
 
-            if (imgWidth > 0) {
-                width = imgWidth;
-            } else if (iframeWidth > 0) {
-                width = iframeWidth;
+        const imgElement = document.querySelector(`${COMMENT_IMAGE} img`);
+        const iframeElement = document.querySelector(`${COMMENT_IMAGE} iframe`);
+
+        const imgWidth = imgElement ? imgElement.offsetWidth : 0;
+        const iframeWidth = iframeElement ? iframeElement.offsetWidth : 0;
+
+        let width = 0;
+        if (imgWidth > 0) {
+            width = imgWidth;
+        } else if (iframeWidth > 0) {
+            width = iframeWidth;
+        }
+
+        const container = document.querySelector(COMMENT_IMAGE);
+        if (container) {
+            container.style.width = `${width + 40}px`;
+
+            if (imgElement && !imgElement.complete) {
+                const resizeObserver = new ResizeObserver(function (entries) {
+                    for (const entry of entries) {
+                        const updatedWidth = entry.contentRect.width;
+                        if (updatedWidth > 0) container.style.width = `${updatedWidth + 40}px`;
+                    }
+                });
+
+                resizeObserver.observe(imgElement);
+                imgElement.addEventListener('load', function () { resizeObserver.disconnect() }, { once: true });
             }
-
-            $(CommentImageClass).width(width + 40);
         }
     });
 })();
