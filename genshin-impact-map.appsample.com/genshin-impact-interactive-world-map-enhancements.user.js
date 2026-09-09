@@ -3,7 +3,7 @@
 // @description  Makes everything markable, removes right sidebar & more
 // @namespace    https://github.com/rainniel/tampermonkey-scripts
 // @supportURL   https://github.com/rainniel/tampermonkey-scripts/issues
-// @version      1.1.0
+// @version      1.1.1
 // @author       Rainniel
 // @license      MIT
 // @match        https://genshin-impact-map.appsample.com/*
@@ -30,6 +30,7 @@
         static LogDebug(...args) { Logger.#log('debug', args) }
     }
 
+    //#region Markers XHR Request
     const MARKERS_URL_PATTERN = /markers_all\.[^/]+\.json(\?.*)?$/i;
 
     const win = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
@@ -92,8 +93,14 @@
 
         return originalSend.apply(this, args);
     };
+    //#endregion
+
+    //#region Class Names & Functions
+    const EXPAND_ICON = '▼';
+    const COLLAPSE_ICON = '►';
 
     const MAP_SIDEBAR_MENU = '.MapSidebarMenu';
+    const MAP_SIDEBAR_TABS = '.MapSidebarTabs';
     const HIDE_FOUND_MARKERS = '.css-108jljv';
     const RIGHT_BAR = '.MapLayout_Rightbar';
     const ITEMS_FOUND = '.css-1bzbnva';
@@ -132,6 +139,40 @@
         clickElement(checkbox);
     }
 
+    function makeCollapsible(markerDiv) {
+        const markerGroup = markerDiv ? markerDiv.querySelector(':scope > div') : null;
+        if (!markerGroup) return;
+
+        const [firstDiv, secondDiv] = markerGroup.querySelectorAll(':scope > div');
+        if (!firstDiv || !secondDiv) return;
+
+        const span = firstDiv.querySelector(':scope > span');
+        if (!span || span.querySelector('img')) return;
+
+        const labelDiv = document.createElement('div');
+        labelDiv.style.display = 'flex';
+        labelDiv.style.alignItems = 'center';
+        labelDiv.style.cursor = 'pointer';
+
+        const collapseIcon = document.createElement('span');
+        collapseIcon.textContent = EXPAND_ICON;
+        collapseIcon.style.marginRight = '4px';
+        collapseIcon.classList.add('text-gray');
+        collapseIcon.style.fontSize = '10px';
+
+        firstDiv.replaceChild(labelDiv, span);
+        labelDiv.appendChild(collapseIcon);
+        labelDiv.appendChild(span);
+
+        let isExpanded = true;
+        labelDiv.addEventListener('click', function () {
+            isExpanded = !isExpanded;
+            secondDiv.style.display = isExpanded ? '' : 'none';
+            collapseIcon.textContent = isExpanded ? EXPAND_ICON : COLLAPSE_ICON;
+        });
+    }
+    //#endregion
+
     const style = document.createElement('style');
     style.textContent = '.gm-style iframe + div { border:none!important; }';
     document.documentElement.appendChild(style);
@@ -139,6 +180,18 @@
     onElementReady(RIGHT_BAR, function (element) {
         element.remove();
         Logger.LogInfo('RIGHT_BAR removed');
+    });
+
+    onElementReady(MAP_SIDEBAR_TABS, function () {
+        const tabs = document.querySelector(MAP_SIDEBAR_TABS);
+        const markerTab = tabs ? tabs.querySelector(':scope > div') : null;
+        if (!markerTab) return;
+
+        const firstDiv = markerTab ? markerTab.querySelector(':scope > div') : null;
+        if (!firstDiv) return;
+
+        const markerDivs = firstDiv.querySelectorAll(':scope > div[id^="marker"]');
+        markerDivs.forEach(function (markerDiv) { makeCollapsible(markerDiv) });
     });
 
     onElementReady(ITEMS_FOUND, function (element) {
